@@ -1,15 +1,16 @@
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <WiFiClientSecure.h>
-// #include <PubSubClient.h>
-#include <MQTTPubSubClient.h>
-// #include <DHT.h>
+#include <PubSubClient.h>
+// #include <MQTTPubSubClient.h>
+//  #include <DHT.h>
 #include <ArduinoJson.h>
 #include <NTPClient.h>
 #include <TimeLib.h>
 #include <WiFiUdp.h>
 #include <espnow.h>
 #include <ArduinoQueue.h>
+#include <time.h>
 
 #define DEBUG
 
@@ -50,8 +51,8 @@
 //                                    "REASON_DEEP_SLEEP_AWAKE", "REASON_EXT_SYS_RST"};
 
 // Change the credentials below, so your ESP8266 connects to your router
-const char *ssid = "Quoc Computer";
-const char *password = "xincamon";
+constexpr const char *ssid = "HomeWifi";
+constexpr const char *password = "12121234@#";
 
 // IPAddress ip(192, 168, 1, 223);
 // IPAddress gateway(192, 168, 1, 1);
@@ -63,17 +64,17 @@ const char *password = "xincamon";
 // const char *ws_path = "/mqtt";
 
 // HiveMQ: "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud";
-const char *mqtt_username = "manager";
-const char *mqtt_password = "tigonnpc1aA";
-const char *mqtt_server = "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud";
-const uint16_t mqtt_port = 8883;
+constexpr const char *mqtt_username = "manager";
+constexpr const char *mqtt_password = "tigonnpc1aA";
+constexpr const char *mqtt_server = "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud";
+constexpr uint16_t mqtt_port = 8883;
 char mqtt_clientId[30];
-const char *mqtt_prefix = "iot_smarthome/sensor/";
+constexpr const char *mqtt_prefix = "iot_smarthome/sensor/";
 char mqtt_topic[60];
 char say_topic[60];
 uint8_t willQoS = 0;
 String willTopic;
-const char *willMessage = "Offline";
+constexpr const char *willMessage = "Offline";
 bool willRetain = true;
 
 // bool rtcValid = false;
@@ -113,40 +114,21 @@ struct espNow_message_t
   float bmp_temperature;           // 4
   float bmp_pressure;              // 4
   float bmp_altitude;              // 4
+  float voltage = 0;               // 4
   int battery = 0;                 // 4
 } sensorData;
 
-// bool b_onDataRecv = false;
-// const int DHTPin = 2;
-// float humidity = 0;
-// float temperatureC = 0;
-
-// Initialize DHT sensor.
-// DHT dht(DHTPin, DHTTYPE);
-
-// long _now = millis();
-//  long lastMeasure = 0;
-
-// const long sleepTime = 900e6;
-
-// int batterySensorValue = 0;
-// float voltage = 0.0;
-// int battery = 0;
-// unsigned int batt;
-// ADC_MODE(ADC_VCC);
-
-const char *ntpServer = "time.cloudflare.com"; //"pool.ntp.org"
-const int8_t ntpTimeZone = 7;
-const int ntpInterval = 1800;         // seconds
-const uint16_t ntpTimeout = 1500;     // milliseconds
-const time_t timeSyncInterval = 3600; // seconds
+constexpr char ntpServer[] = "time.cloudflare.com";  //"pool.ntp.org"
+constexpr long ntpTimeZone = 7 * 3600L;              // GMT +7
+constexpr unsigned long ntpInterval = 1800 * 1000UL; // seconds
+// const uint16_t ntpTimeout = 1500;                  // milliseconds
+// const time_t timeSyncInterval = 3600;              // seconds
 
 WiFiUDP ntpUDP;
-NTPClient timeClient(ntpUDP, ntpServer, ntpTimeZone * 3600, ntpInterval * 1000);
+NTPClient timeClient(ntpUDP, ntpServer, ntpTimeZone, ntpInterval);
 
 WiFiClientSecure wifiClient;
-// MQTTPubSubClient mqttClient;
-MQTTPubSub::PubSubClient<2048> mqttClient;
+PubSubClient mqttClient(wifiClient);
 
 ArduinoQueue<espNow_message_t> msgQueue(QUEUE_SIZE_ITEMS);
 
@@ -186,11 +168,11 @@ String getDateTimeString()
 
 String getISODatetime()
 {
-  char buf[30]; // Buffer for the ISO 8601 string (e.g., "2025-09-03T18:47:00+07:00")
+  char buf[30]; // Buffer for the ISO 8601 string (e.g., "2025-09-03T18:47:00 +07:00")
   time_t moment = now();
-  sprintf(buf, "%04d-%02d-%02dT%02d:%02d:%02d",
+  sprintf(buf, "%04d-%02d-%02dT%02d:%02d:%02d %+03d00",
           year(moment), month(moment), day(moment),
-          hour(moment), minute(moment), second(moment));
+          hour(moment), minute(moment), second(moment), hour(ntpTimeZone));
   return buf;
 }
 // the CRC routine
@@ -219,11 +201,28 @@ uint32_t calculateCRC32(const uint8_t *data, size_t length)
   return crc;
 }
 
-// rounds a number to 2 decimal places
-// example: round(3.14159) -> 3.14
-double round2(double value)
+// float val = 37.777779;
+// float rounded_down = floorf(val * 100) / 100;   /* Result: 37.77 */
+// float nearest = roundf(val * 100) / 100;  /* Result: 37.78 */
+// float rounded_up = ceilf(val * 100) / 100;      /* Result: 37.78 */
+
+float roundUp(float value, unsigned char decimalPlaces)
 {
-  return (int)(value * 100 + 0.5) / 100.0;
+  float multiplier = powf(10.0f, decimalPlaces);
+  return ceilf(value * multiplier) / multiplier;
+}
+
+float round2(float value)
+{
+  // return (int)(value * 100 + 0.5) / 100.0;
+  return ceilf(value * 100) / 100;
+}
+
+double roundff(double value, unsigned char decimalPlaces)
+{
+  char buf[33];
+  dtostrf(value, (decimalPlaces + 2), decimalPlaces, buf);
+  return atof(buf);
 }
 
 void WiFiConnect()
@@ -256,16 +255,32 @@ void WiFiConnect()
     }
   }
 
-  log_P("WiFi connected - IP address: %s\n", WiFi.localIP());
+  log_P("WiFi connected - IP address: %s\n", WiFi.localIP().toString().c_str());
   log_P("WiFi Channel: %d\n", WiFi.channel());
 
   // rtcData.channel = WiFi.channel();
   // memcpy(rtcData.ap_mac, WiFi.BSSID(), 6);
 }
 
-void callback(const char *topic, const char *message, const size_t length)
+// void callback(const char *topic, const char *message, const size_t length)
+// {
+//   log_P("Message arrived on topic: %s. Message: %s\n", topic, message);
+// }
+
+void callback(const char *topic, uint8_t *message, unsigned int length)
 {
+  // Serial.print("Message arrived on topic: ");
+  // Serial.print(topic);
+  // Serial.print(". Message: ");
+  // String messageTemp;
+
+  // for (unsigned int i = 0; i < length; i++)
+  // {
+  //   Serial.print((char)message[i]);
+  //   messageTemp += (char)message[i];
+  // }
   log_P("Message arrived on topic: %s. Message: %s\n", topic, message);
+  // Serial.println();
 }
 
 bool getMyChipId(char *cid)
@@ -286,58 +301,45 @@ String getclientId()
 
 void reconnect()
 {
-  if (WiFi.status() == WL_CONNECTED)
+  Serial.print("Mqtt clientId: ");
+  Serial.println(mqtt_clientId);
+
+  int Attempt = 0;
+  while (!mqttClient.connected())
   {
-    log_P("Connecting to host...");
-    wifiClient.stop();
-    wifiClient.setInsecure();
-    while (!wifiClient.connect(mqtt_server, mqtt_port))
+    Attempt++;
+    Serial.print("Attempting MQTT connection...");
+
+    if (mqttClient.connect(mqtt_clientId, mqtt_username, mqtt_password,
+                           willTopic.c_str(), willQoS, willRetain, willMessage))
     {
-      log_P(".");
-      delay(1000);
+      Serial.println("connected");
+      mqttClient.publish(willTopic.c_str(), "Online");
+      // mqttClient.subscribe("room/lamp");
     }
-    log_P(" connected!\n");
-
-    log_P("Connecting to mqtt broker...");
-    if (wifiClient.connected())
+    else
     {
-      mqttClient.disconnect();
-      mqttClient.setWill(willTopic, willMessage, willRetain, willQoS);
-      mqttClient.setKeepAliveTimeout(60);
-      mqttClient.setTimeout(15 * 1000);
-      mqttClient.subscribe(callback);
-
-      int n = 0;
-      while (!mqttClient.connect(mqtt_clientId, mqtt_username, mqtt_password))
+      if (Attempt == 10)
       {
-        n++;
-        log_P(".");
-        delay(1000);
-        if (n >= 10)
-        {
-          log_P("Could not connect to MQTT Broker...\n");
-          lwmqtt_err_t e = mqttClient.getLastError();
-          log_P("[MQTT] Failed, rc = %d, try again in %d seconds\n", e, 5);
-          n = 0;
-          mqttClient.disconnect();
-          delay(5000);
-        }
+        Serial.println();
+        Serial.println("Could not connect to MQTT Broker...");
+        ESP.restart();
+        delay(100);
+        // sensorSleep();
       }
-      mqttClient.publish(willTopic, "Online");
-      log_P(" connected!\n");
+      Serial.print("failed, rc=");
+      Serial.print(mqttClient.state());
+      Serial.println(" try again in 5 seconds");
+      // Wait 5 seconds before retrying
+      delay(5000);
     }
-  }
-  else
-  {
-    log_P("WiFi disconnected\n");
-    WiFiConnect();
   }
 }
 
 void attachDev(DynamicJsonDocument &doc, const char *sensorId)
 {
   JsonObject dev = doc.createNestedObject("dev");
-  dev["ids"] = String(sensorId);
+  dev["ids"] = sensorId;
   dev["name"] = "IoT Smart Home Sensor";
   dev["mf"] = "IoT Smart Home Co";
   dev["mdl"] = "IoTSmartHomeSensor";
@@ -345,8 +347,12 @@ void attachDev(DynamicJsonDocument &doc, const char *sensorId)
 
 void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/dht_temperature/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/dht_temperature/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -363,14 +369,18 @@ void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendDhtHumidityDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/dht_humidity/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/dht_humidity/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -387,14 +397,18 @@ void sendDhtHumidityDiscoveryMsg(const char *sensorId)
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/aht_temperature/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/aht_temperature/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -411,14 +425,18 @@ void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendAhtHumidityDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/aht_humidity/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/aht_humidity/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -435,45 +453,53 @@ void sendAhtHumidityDiscoveryMsg(const char *sensorId)
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
-void sendBmpHumidityDiscoveryMsg(const char *sensorId)
+void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/bmp_humidity/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/bmp_temperature/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
 
-  doc["name"] = "BMP Humidity";
+  doc["name"] = "BMP Temperature";
   doc["stat_t"] = stateTopic;
-  doc["unit_of_meas"] = "%";
-  doc["dev_cla"] = "humidity";
+  doc["unit_of_meas"] = "°C";
+  doc["dev_cla"] = "temperature";
   doc["frc_upd"] = true;
-  doc["val_tpl"] = "{{ value_json.bmp_humidity|default(0) }}";
-  doc["uniq_id"] = "bmp_humidity_iot_smarthome";
+  doc["val_tpl"] = "{{ value_json.bmp_temperature|default(0) }}";
+  doc["uniq_id"] = "bmp_temperature_iot_smarthome";
 
   attachDev(doc, sensorId);
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendBmpPressureDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/bmp_pressure/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/bmp_pressure/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
 
   doc["name"] = "BMP Pressure";
   doc["stat_t"] = stateTopic;
-  doc["unit_of_meas"] = "%";
+  doc["unit_of_meas"] = "hPa";
   doc["dev_cla"] = "pressure";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bmp_pressure|default(0) }}";
@@ -483,14 +509,18 @@ void sendBmpPressureDiscoveryMsg(const char *sensorId)
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendLastUpdateDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/lastupdate/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/lastupdate/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -499,21 +529,25 @@ void sendLastUpdateDiscoveryMsg(const char *sensorId)
   doc["stat_t"] = stateTopic;
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.lastupdate }}";
-  doc["uniq_id"] = "dht_sensor_last_update";
+  doc["uniq_id"] = "lastupdate_iot_smarthome";
   doc["icon"] = "mdi:calendar-clock";
 
   attachDev(doc, sensorId);
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
-/* void sendMQTTVoltageDiscoveryMsg(const char *sensorId)
+void sendVoltageDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/voltage/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/voltage/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -524,20 +558,24 @@ void sendLastUpdateDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "voltage";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.voltage|default(0) }}";
-  doc["uniq_id"] = "dht_sensor_voltage";
+  doc["uniq_id"] = "voltage_iot_smarthome";
 
   attachDev(doc, sensorId);
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
-} */
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
+}
 
 void sendBatteryDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/battery/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/battery/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -548,20 +586,24 @@ void sendBatteryDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "battery";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.battery|default(0) }}";
-  doc["uniq_id"] = "dht_sensor_battery";
+  doc["uniq_id"] = "battery_iot_smarthome";
 
   attachDev(doc, sensorId);
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendBootCountDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/bootcount/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/bootcount/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -570,21 +612,25 @@ void sendBootCountDiscoveryMsg(const char *sensorId)
   doc["stat_t"] = stateTopic;
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bootcount}}";
-  doc["uniq_id"] = "dht_sensor_bootcount";
+  doc["uniq_id"] = "bootcount_iot_smarthome";
   doc["ic"] = "mdi:counter";
 
   attachDev(doc, sensorId);
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendBootReasonDiscoveryMsg(const char *sensorId)
 {
-  String discoveryTopic = "homeassistant/sensor/" + String(sensorId) + "/bootreason/config";
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
+  String discoveryTopic = "homeassistant/sensor/";
+  discoveryTopic += sensorId;
+  discoveryTopic += "/bootreason/config";
+  String stateTopic = mqtt_prefix;
+  stateTopic += sensorId;
+  stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -593,15 +639,15 @@ void sendBootReasonDiscoveryMsg(const char *sensorId)
   doc["stat_t"] = stateTopic;
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bootreason}}";
-  doc["uniq_id"] = "dht_sensor_bootreason";
+  doc["uniq_id"] = "bootreason_iot_smarthome";
   doc["ic"] = "mdi:information";
 
   attachDev(doc, sensorId);
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(discoveryTopic, buffer, n);
-  log_P("%s\n", discoveryTopic);
+  mqttClient.publish(discoveryTopic.c_str(), buffer, n);
+  log("%s\n", discoveryTopic.c_str());
 }
 
 void sendDhtSensorConfig(const char *sensorId)
@@ -613,7 +659,8 @@ void sendDhtSensorConfig(const char *sensorId)
   sendAhtTemperatureDiscoveryMsg(sensorId);
   sendAhtHumidityDiscoveryMsg(sensorId);
   sendBmpPressureDiscoveryMsg(sensorId);
-  sendBmpHumidityDiscoveryMsg(sensorId);
+  sendBmpTemperatureDiscoveryMsg(sensorId);
+  sendVoltageDiscoveryMsg(sensorId);
   sendBatteryDiscoveryMsg(sensorId);
   sendBootCountDiscoveryMsg(sensorId);
   sendBootReasonDiscoveryMsg(sensorId);
@@ -702,8 +749,16 @@ void updateTime()
 
 void connectMQTT()
 {
-  if (!mqttClient.isConnected())
+  if (!mqttClient.connected())
+  {
+    wifiClient.setInsecure();
+    mqttClient.setServer(mqtt_server, mqtt_port);
+    mqttClient.setBufferSize(2048);
+    mqttClient.setKeepAlive(60);
+    // mqttClient.setSocketTimeout(15);
+    mqttClient.setCallback(callback);
     reconnect();
+  }
 }
 
 void disconnectMQTT()
@@ -720,22 +775,23 @@ void porocessReceiveMsg(espNow_message_t &msg)
 
   log_P("Publish Sensor Data...\n");
 
-  doc["lastupdate"] = getISODatetime();
+  doc["lastupdate"] = getDateTimeString();
   doc["id"] = sensorData.id;
-  doc["dht_humidity"] = round2(sensorData.dht_humidity);
-  doc["dht_temperature"] = round2(sensorData.dht_temperature);
-  doc["aht_humidity"] = round2(sensorData.aht_humidity);
-  doc["aht_temperature"] = round2(sensorData.aht_temperature);
-  doc["bmp_humidity"] = round2(sensorData.bmp_temperature);
-  doc["bmp_pressure"] = round2(sensorData.bmp_pressure);
-  doc["bmp_altitude"] = round2(sensorData.bmp_altitude);
+  doc["dht_humidity"] = roundUp(sensorData.dht_humidity, 2);
+  doc["dht_temperature"] = roundUp(sensorData.dht_temperature, 2);
+  doc["aht_humidity"] = roundUp(sensorData.aht_humidity, 2);
+  doc["aht_temperature"] = roundUp(sensorData.aht_temperature, 2);
+  doc["bmp_temperature"] = roundUp(sensorData.bmp_temperature, 2);
+  doc["bmp_pressure"] = roundUp(sensorData.bmp_pressure, 2);
+  doc["bmp_altitude"] = roundUp(sensorData.bmp_altitude, 2);
   doc["battery"] = sensorData.battery;
+  doc["voltage"] = sensorData.voltage;
   doc["bootreason"] = sensorData.bootReason;
   doc["bootcount"] = sensorData.bootCount;
 
   size_t n = serializeJson(doc, buffer);
 
-  mqttClient.publish(stateTopic, buffer, n);
+  mqttClient.publish(stateTopic.c_str(), buffer, n);
 
   log_P("%s\n", buffer);
 }
@@ -775,8 +831,9 @@ void setup()
 
   WiFiConnect();
 
+  // timeClient.setUpdateInterval(ntpInterval * 1000L);
   timeClient.begin();
-  mqttClient.begin(wifiClient);
+  // mqttClient.begin();
 
   // Init ESP-NOW
   if (esp_now_init() != 0)
@@ -793,9 +850,12 @@ void setup()
 
 void loop()
 {
+  if (WiFi.status() != WL_CONNECTED)
+    WiFiConnect();
+
   updateTime();
   connectMQTT();
-  mqttClient.update();
+  mqttClient.loop();
 
   if (!msgQueue.isEmpty())
   {
@@ -808,7 +868,7 @@ void loop()
   }
 
   static unsigned long prev_ms = millis();
-  if (millis() > prev_ms + 5000)
+  if (millis() > prev_ms + 10000ul)
   {
     prev_ms = millis();
     // String topic = "iot_smarthome/sensor/" + String(mqtt_clientId) + "say";

@@ -484,10 +484,10 @@ namespace mqtt {
         }
     };
 
-}  // namespace mqtt
+} // namespace mqtt
 }  // namespace arduino
 
 namespace MQTTPubSub = arduino::mqtt;
-using MQTTPubSubClient = arduino::mqtt::PubSubClient<128>;
+using MQTTPubSubClient = arduino::mqtt::PubSubClient<2048>;
 
 #endif
