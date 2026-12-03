@@ -340,20 +340,32 @@ void reconnect()
 void attachDev(DynamicJsonDocument &doc, const char *sensorId)
 {
   JsonObject dev = doc.createNestedObject("dev");
-  dev["ids"] = sensorId;
-  dev["name"] = "IoT Smart Home Sensor";
-  dev["mf"] = "IoT Smart Home Co";
-  dev["mdl"] = "IoTSmartHomeSensor";
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
+  dev["ids"] = sid;
+  dev["name"] = "IoT Sensor";
+  dev["mf"] = "IoT Diy Co";
+  dev["mdl"] = "IoTSensor";
 }
 
 void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/dht_temperature/config";
+
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
+
+  String uniqId = "dht_temperature_";
+  uniqId += sid;
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -364,7 +376,7 @@ void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "temperature";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.dht_temperature|default(0) }}";
-  doc["uniq_id"] = "dht_temperature_iot_smarthome";
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -376,12 +388,18 @@ void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
 
 void sendDhtHumidityDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/dht_humidity/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
+  String uniqId = "dht_humidity_";
+  uniqId += sid;
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -392,7 +410,7 @@ void sendDhtHumidityDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "humidity";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.dht_humidity|default(0) }}";
-  doc["uniq_id"] = "dht_humidity_iot_smarthome";
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -404,11 +422,15 @@ void sendDhtHumidityDiscoveryMsg(const char *sensorId)
 
 void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/aht_temperature/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -420,7 +442,9 @@ void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "temperature";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.aht_temperature|default(0) }}";
-  doc["uniq_id"] = "aht_temperature_iot_smarthome";
+  String uniqId = "aht_temperature_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -432,11 +456,15 @@ void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
 
 void sendAhtHumidityDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/aht_humidity/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -448,7 +476,9 @@ void sendAhtHumidityDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "humidity";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.aht_humidity|default(0) }}";
-  doc["uniq_id"] = "aht_humidity_iot_smarthome";
+  String uniqId = "aht_humidity_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -460,12 +490,18 @@ void sendAhtHumidityDiscoveryMsg(const char *sensorId)
 
 void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/bmp_temperature/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
+  String uniqId = "bmp_temperature_";
+  uniqId += sid;
 
   DynamicJsonDocument doc(1024);
   char buffer[1024];
@@ -476,7 +512,7 @@ void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "temperature";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bmp_temperature|default(0) }}";
-  doc["uniq_id"] = "bmp_temperature_iot_smarthome";
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -488,11 +524,15 @@ void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
 
 void sendBmpPressureDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/bmp_pressure/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -504,7 +544,9 @@ void sendBmpPressureDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "pressure";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bmp_pressure|default(0) }}";
-  doc["uniq_id"] = "bmp_pressure_iot_smarthome";
+  String uniqId = "bmp_pressure_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -516,11 +558,15 @@ void sendBmpPressureDiscoveryMsg(const char *sensorId)
 
 void sendLastUpdateDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/lastupdate/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -530,7 +576,9 @@ void sendLastUpdateDiscoveryMsg(const char *sensorId)
   doc["stat_t"] = stateTopic;
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.lastupdate }}";
-  doc["uniq_id"] = "lastupdate_iot_smarthome";
+  String uniqId = "lastupdate_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
   doc["icon"] = "mdi:calendar-clock";
 
   attachDev(doc, sensorId);
@@ -543,11 +591,15 @@ void sendLastUpdateDiscoveryMsg(const char *sensorId)
 
 void sendVoltageDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/voltage/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -559,7 +611,9 @@ void sendVoltageDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "voltage";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.voltage|default(0) }}";
-  doc["uniq_id"] = "voltage_iot_smarthome";
+  String uniqId = "voltage_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -571,11 +625,15 @@ void sendVoltageDiscoveryMsg(const char *sensorId)
 
 void sendBatteryDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/battery/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -587,7 +645,9 @@ void sendBatteryDiscoveryMsg(const char *sensorId)
   doc["dev_cla"] = "battery";
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.battery|default(0) }}";
-  doc["uniq_id"] = "battery_iot_smarthome";
+  String uniqId = "battery_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
 
   attachDev(doc, sensorId);
 
@@ -599,11 +659,15 @@ void sendBatteryDiscoveryMsg(const char *sensorId)
 
 void sendBootCountDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/bootcount/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -613,7 +677,9 @@ void sendBootCountDiscoveryMsg(const char *sensorId)
   doc["stat_t"] = stateTopic;
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bootcount}}";
-  doc["uniq_id"] = "bootcount_iot_smarthome";
+  String uniqId = "bootcount_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
   doc["ic"] = "mdi:counter";
 
   attachDev(doc, sensorId);
@@ -626,11 +692,15 @@ void sendBootCountDiscoveryMsg(const char *sensorId)
 
 void sendBootReasonDiscoveryMsg(const char *sensorId)
 {
+  String sid = sensorId;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
   String discoveryTopic = "homeassistant/sensor/";
-  discoveryTopic += sensorId;
+  discoveryTopic += sid;
   discoveryTopic += "/bootreason/config";
   String stateTopic = mqtt_prefix;
-  stateTopic += sensorId;
+  stateTopic += sid;
   stateTopic += "/state";
 
   DynamicJsonDocument doc(1024);
@@ -640,7 +710,9 @@ void sendBootReasonDiscoveryMsg(const char *sensorId)
   doc["stat_t"] = stateTopic;
   doc["frc_upd"] = true;
   doc["val_tpl"] = "{{ value_json.bootreason}}";
-  doc["uniq_id"] = "bootreason_iot_smarthome";
+  String uniqId = "bootreason_";
+  uniqId += sid;
+  doc["uniq_id"] = uniqId;
   doc["ic"] = "mdi:information";
 
   attachDev(doc, sensorId);
@@ -774,25 +846,29 @@ void disconnectMQTT()
 
 void porocessReceiveMsg(espNow_message_t &msg)
 {
-  String stateTopic = mqtt_prefix + String(msg.id) + "/state";
+  String sid = msg.id;
+  sid.toLowerCase();
+  sid.replace('-', '_');
+
+  String stateTopic = mqtt_prefix + sid + "/state";
   DynamicJsonDocument doc(2048);
   char buffer[2048];
 
   log("Publish Sensor Data...\n");
 
   doc["lastupdate"] = getDateTimeString();
-  doc["id"] = sensorData.id;
-  doc["dht_humidity"] = round2(sensorData.dht_humidity);
-  doc["dht_temperature"] = round2(sensorData.dht_temperature);
-  doc["aht_humidity"] = round2(sensorData.aht_humidity);
-  doc["aht_temperature"] = round2(sensorData.aht_temperature);
-  doc["bmp_temperature"] = round2(sensorData.bmp_temperature);
-  doc["bmp_pressure"] = round2(sensorData.bmp_pressure);
-  doc["bmp_altitude"] = round2(sensorData.bmp_altitude);
-  doc["battery"] = sensorData.battery;
-  doc["voltage"] = round2(sensorData.voltage);
-  doc["bootreason"] = sensorData.bootReason;
-  doc["bootcount"] = sensorData.bootCount;
+  doc["id"] = sid;
+  doc["dht_humidity"] = round2(msg.dht_humidity);
+  doc["dht_temperature"] = round2(msg.dht_temperature);
+  doc["aht_humidity"] = round2(msg.aht_humidity);
+  doc["aht_temperature"] = round2(msg.aht_temperature);
+  doc["bmp_temperature"] = round2(msg.bmp_temperature);
+  doc["bmp_pressure"] = round2(msg.bmp_pressure);
+  doc["bmp_altitude"] = round2(msg.bmp_altitude);
+  doc["battery"] = msg.battery;
+  doc["voltage"] = round2(msg.voltage);
+  doc["bootreason"] = msg.bootReason;
+  doc["bootcount"] = msg.bootCount;
 
   size_t n = serializeJson(doc, buffer);
 
