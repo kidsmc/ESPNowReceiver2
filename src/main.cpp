@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <WiFiClientSecure.h>
+#include <WiFiManager.h>
 #include <PubSubClient.h>
 // #include <MQTTPubSubClient.h>
 //  #include <DHT.h>
@@ -11,6 +12,7 @@
 #include <espnow.h>
 #include <ArduinoQueue.h>
 #include <time.h>
+#include <EEPROM.h>
 
 #define DEBUG
 
@@ -42,6 +44,33 @@
 #define log(...)
 #endif
 
+#define CF_EEPROM_ADDR 0
+#define CF_EEPROM_SIZE 2048
+#define TRIGGER_PIN 0
+
+#define AP_NAME "Gateway-Sensor-AP"
+#define AP_PASS "12121234"
+
+#define MQTT_SERVER_LEN 60
+#define MQTT_PORT_LEN 5
+#define MQTT_USER_LEN 30
+#define MQTT_PASS_LEN 30
+#define MQTT_PREFIX_LEN 30
+#define MQTT_TOPIC_LEN 60
+#define MQTT_CLIENTID_LEN 30
+
+#define MQTT_BUFFER_SIZE 2048
+#define MQTT_KEEP_ALIVE 60
+#define MQTT_RECONNET_INTERVAL_MIN 30
+#define MQTT_RECONNET_INTERVAL_MAX 1800
+
+#define DF_MQTT_SERVER "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud"
+#define DF_MQTT_USER "node1"
+#define DF_MQTT_PASS "tigonnpc1aA"
+#define DF_MQTT_CLIENT_ID "Gateway-Sensor"
+#define DF_MQTT_PREFIX "iot_smarthome/sensor/"
+#define DF_MQTT_PORT 8883
+
 // #define FPM_SLEEP_MAX_TIME 0xFFFFFFF
 #define QUEUE_SIZE_ITEMS 10
 // #define DHTTYPE DHT22 // DHT 22  (AM2302), AM2321
@@ -51,8 +80,8 @@
 //                                    "REASON_DEEP_SLEEP_AWAKE", "REASON_EXT_SYS_RST"};
 
 // Change the credentials below, so your ESP8266 connects to your router
-constexpr const char *ssid = "HomeWifi";
-constexpr const char *password = "12121234@#";
+// constexpr const char *ssid = "HomeWifi";
+// constexpr const char *password = "12121234@#";
 
 // IPAddress ip(192, 168, 1, 223);
 // IPAddress gateway(192, 168, 1, 1);
@@ -64,41 +93,33 @@ constexpr const char *password = "12121234@#";
 // const char *ws_path = "/mqtt";
 
 // HiveMQ: "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud";
-constexpr const char *mqtt_username = "manager";
-constexpr const char *mqtt_password = "tigonnpc1aA";
-constexpr const char *mqtt_server = "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud";
-constexpr uint16_t mqtt_port = 8883;
+// constexpr const char *mqtt_username = "manager";
+// constexpr const char *mqtt_password = "tigonnpc1aA";
+// constexpr const char *mqtt_server = "730f5462ffac4a2cabbad5b899470417.s1.eu.hivemq.cloud";
+// constexpr uint16_t mqtt_port = 8883;
 char mqtt_clientId[30];
-constexpr const char *mqtt_prefix = "iot_smarthome/sensor/";
+// constexpr const char *mqtt_prefix = "iot_smarthome/sensor/";
 char mqtt_topic[60];
 char say_topic[60];
 uint8_t willQoS = 0;
 char willTopic[60];
 constexpr const char *willMessage = "Offline";
 bool willRetain = true;
-
-// bool rtcValid = false;
-// struct rtcData_t
-// {
-//   uint32_t crc32;         // 4 bytes
-//   uint32_t bootCount = 1; // 4 bytes
-//   uint32_t now;           // 4 bytes
-//   uint32_t nextNtpSync;   // 4
-//   uint8_t channel;        // 1 byte
-//   uint8_t ap_mac[6];      // 6 bytes
-//   uint8_t padding;        // 1 byte,  24 in total
-// } rtcData;
-
-// rst_info *resetInfoPtr = system_get_rst_info();
-
-// typedef struct struct_message
-// {
-//   char id[16] = "DHT";        // 16
-//   unsigned int bootCount = 1; // 4
-//   float temperature;          // 4
-//   float humidity;             // 4
-//   int battery = 0;            // 4
-// } struct_message;
+char jsonState[128];
+// volatile bool hasNewData = false;
+// uint8_t lastSenderMac[6];
+bool shouldSaveConfig = false;
+// unsigned long lastMqttReconnectAttempt = 0;
+struct config_t
+{
+  char mqtt_server[MQTT_SERVER_LEN] = DF_MQTT_SERVER;
+  char mqtt_user[MQTT_USER_LEN] = DF_MQTT_USER;
+  char mqtt_pass[MQTT_PASS_LEN] = DF_MQTT_PASS;
+  // char mqtt_clientId[MQTT_CLIENTID_LEN] = DF_MQTT_CLIENT_ID;
+  char mqtt_prefix[MQTT_PREFIX_LEN] = DF_MQTT_PREFIX;
+  uint16_t mqtt_port = DF_MQTT_PORT;
+  uint32_t crc;
+} __attribute__((packed, aligned(1))) config;
 
 // struct_message incomingReadings;
 
@@ -131,6 +152,68 @@ WiFiClientSecure wifiClient;
 PubSubClient mqttClient(wifiClient);
 
 ArduinoQueue<espNow_message_t> msgQueue(QUEUE_SIZE_ITEMS);
+
+uint32_t CRC32(const uint8_t *data, size_t length)
+{
+  static const uint32_t crc_table[16] PROGMEM = {
+      0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac,
+      0x76dc4190, 0x6b6b51f4, 0x4db26158, 0x5005713c,
+      0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
+      0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c};
+
+  uint32_t crc = 0xFFFFFFFF;
+
+  for (size_t i = 0; i < length; ++i)
+  {
+    crc = pgm_read_dword(&crc_table[(crc ^ data[i]) & 0x0F]) ^ (crc >> 4);
+    crc = pgm_read_dword(&crc_table[(crc ^ (data[i] >> 4)) & 0x0F]) ^ (crc >> 4);
+  }
+
+  return crc ^ 0xFFFFFFFF;
+}
+
+void saveEepromConf()
+{
+  log_P("[CONFIG] Saving Config to EEPROM...\n");
+  // snprintf(config.mqtt_clientId, sizeof(config.mqtt_clientId), "Sensor-Gateway-%06X", ESP.getChipId());
+
+  config.crc = CRC32((uint8_t *)&config, sizeof(config_t) - sizeof(uint32_t));
+
+  EEPROM.put(CF_EEPROM_ADDR, config);
+  EEPROM.end();
+
+  log_P("[CONFIG] Saving Config to EEPROM...END\n");
+}
+
+void readEepromConf()
+{
+  log_P("[CONFIG] Read Config from EEPROM...\n");
+
+  config_t loadConfig;
+  // memset(&loadConfig, 0, sizeof(config_t));
+
+  EEPROM.get(CF_EEPROM_ADDR, loadConfig);
+
+  uint32_t crc = CRC32((uint8_t *)&loadConfig, sizeof(config_t) - sizeof(uint32_t));
+
+  log_P("[CONFIG] LoadConfig CRC32 checksum: %u\n", loadConfig.crc);
+  log_P("[CONFIG] Calc CRC32 checksum: %u\n", crc);
+
+  if (crc == loadConfig.crc)
+  {
+    memcpy(&config, &loadConfig, sizeof(loadConfig));
+    // config = loadConfig;
+  }
+  else
+  {
+    log_P("[CONFIG] Saving Default Config to EEPROM...\n");
+    saveEepromConf();
+    ESP.restart();
+    return;
+  }
+
+  log_P("[CONFIG] Read Config from EEPROM....END\n");
+}
 
 time_t convertCompileTime(char const *date, char const *time)
 {
@@ -176,41 +259,41 @@ String getISODatetime()
   return buf;
 }
 // the CRC routine
-uint32_t calculateCRC32(const uint8_t *data, size_t length)
-{
-  uint32_t crc = 0xffffffff;
-  while (length--)
-  {
-    uint8_t c = *data++;
-    for (uint32_t i = 0x80; i > 0; i >>= 1)
-    {
-      bool bit = crc & 0x80000000;
-      if (c & i)
-      {
-        bit = !bit;
-      }
+// uint32_t _calculateCRC32(const uint8_t *data, size_t length)
+// {
+//   uint32_t crc = 0xffffffff;
+//   while (length--)
+//   {
+//     uint8_t c = *data++;
+//     for (uint32_t i = 0x80; i > 0; i >>= 1)
+//     {
+//       bool bit = crc & 0x80000000;
+//       if (c & i)
+//       {
+//         bit = !bit;
+//       }
 
-      crc <<= 1;
-      if (bit)
-      {
-        crc ^= 0x04c11db7;
-      }
-    }
-  }
+//       crc <<= 1;
+//       if (bit)
+//       {
+//         crc ^= 0x04c11db7;
+//       }
+//     }
+//   }
 
-  return crc;
-}
+//   return crc;
+// }
 
 // float val = 37.777779;
 // float rounded_down = floorf(val * 100) / 100;   /* Result: 37.77 */
 // float nearest = roundf(val * 100) / 100;  /* Result: 37.78 */
 // float rounded_up = ceilf(val * 100) / 100;      /* Result: 37.78 */
 
-float roundUp(float value, unsigned char decimalPlaces)
-{
-  float multiplier = powf(10.0f, decimalPlaces);
-  return ceilf(value * multiplier) / multiplier;
-}
+// float roundUp(float value, unsigned char decimalPlaces)
+// {
+//   float multiplier = powf(10.0f, decimalPlaces);
+//   return ceilf(value * multiplier) / multiplier;
+// }
 
 double round2(double value)
 {
@@ -218,55 +301,106 @@ double round2(double value)
   // return ceilf(value * 100) / 100;
 }
 
-double roundff(double value, unsigned char decimalPlaces)
+// double roundff(double value, unsigned char decimalPlaces)
+// {
+//   char buf[33];
+//   dtostrf(value, (decimalPlaces + 2), decimalPlaces, buf);
+//   return atof(buf);
+// }
+
+uint16_t char2uint16t(const char *c)
 {
-  char buf[33];
-  dtostrf(value, (decimalPlaces + 2), decimalPlaces, buf);
-  return atof(buf);
+  // String _buff = String(c);
+  // uint16_t _port = strtol(_buff.c_str(), NULL, 0);
+  uint16_t _port = 8883;
+  if (sscanf(c, "%" SCNu16, &_port) != 1)
+    return 0;
+  return _port;
 }
 
-void WiFiConnect()
+// callback function that will be executed when data is received
+void OnDataRecv(uint8_t *mac_addr, uint8_t *incomingData, uint8_t len)
 {
-  WiFi.disconnect();
-  WiFi.mode(WIFI_STA);
-  // WiFi.persistent(false);
-  // WiFi.config(ip, gateway, subnet, dns);
-  log("Connecting to %s\n", ssid);
+  if (len == 1)
+    return;
+  char macStr[18];
+  snprintf(macStr, sizeof(macStr), "%02x:%02x:%02x:%02x:%02x:%02x",
+           mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
+  log_P("Packet received from: %s (%u bytes)\n", macStr, len);
+  espNow_message_t inData;
+  memcpy(&inData, incomingData, sizeof(inData));
+  msgQueue.enqueue(inData);
 
-  WiFi.begin(ssid, password);
+  // log_P("Board ID %s: %u bytes\n", sensorData.id, len);
+  // log_P("battery: %d\n", sensorData.battery);
+  // log_P("bootCount: %d\n", sensorData.bootCount);
+}
 
-  int Attempt = 0;
-  while (WiFi.isConnected() == false)
+void initEspNowGateway()
+{
+  esp_now_deinit();
+  if (esp_now_init() != 0)
   {
-    log(". ");
-    // log(Attempt);
-    delay(500);
-    Attempt++;
-    if (Attempt == 30)
+    log_P("Error initializing ESP-NOW\n");
+    return;
+  }
+  esp_now_set_self_role(ESP_NOW_ROLE_SLAVE);
+  esp_now_register_recv_cb(OnDataRecv);
+
+  log_P("ESP-NOW ready: %d | MAC Gateway: %s\n",
+        WiFi.channel(), WiFi.macAddress().c_str());
+}
+
+void saveConfigCallback()
+{
+  shouldSaveConfig = true;
+}
+
+void openConfigPortal(bool isOnDemand)
+{
+  shouldSaveConfig = false;
+
+  char mport[6];
+  snprintf(mport, sizeof(mport), "%d", config.mqtt_port);
+  WiFiManagerParameter p_server("mqtt_server", "MQTT Broker IP/Domain", config.mqtt_server, MQTT_SERVER_LEN);
+  WiFiManagerParameter p_port("mqtt_port", "MQTT Port", mport, MQTT_PORT_LEN);
+  WiFiManagerParameter p_user("mqtt_user", "MQTT User", config.mqtt_user, MQTT_USER_LEN);
+  WiFiManagerParameter p_pass("mqtt_pass", "MQTT Password", config.mqtt_pass, MQTT_PASS_LEN);
+  WiFiManagerParameter p_prefix("mqtt_prefix", "MQTT Topic Prefix", config.mqtt_prefix, MQTT_PREFIX_LEN);
+
+  WiFiManager wifiManager;
+  wifiManager.setSaveConfigCallback(saveConfigCallback);
+  wifiManager.addParameter(&p_server);
+  wifiManager.addParameter(&p_port);
+  wifiManager.addParameter(&p_user);
+  wifiManager.addParameter(&p_pass);
+  wifiManager.addParameter(&p_prefix);
+
+  if (isOnDemand)
+  {
+    wifiManager.startConfigPortal(AP_NAME);
+  }
+  else
+  {
+    if (!wifiManager.autoConnect(AP_NAME))
     {
-      WiFi.disconnect();
-      delay(10);
-      WiFi.begin(ssid, password);
-    }
-    if (Attempt == 90)
-    {
-      log("Could not connect to WIFI...\n");
       ESP.restart();
-      delay(100);
     }
   }
 
-  log("WiFi connected - IP address: %s\n", WiFi.localIP().toString().c_str());
-  log("WiFi Channel: %d\n", WiFi.channel());
+  if (shouldSaveConfig)
+  {
+    strcpy(config.mqtt_server, p_server.getValue());
+    config.mqtt_port = char2uint16t(p_port.getValue());
+    strcpy(config.mqtt_user, p_user.getValue());
+    strcpy(config.mqtt_pass, p_pass.getValue());
+    strcpy(config.mqtt_prefix, p_prefix.getValue());
+    saveEepromConf();
+  }
 
-  // rtcData.channel = WiFi.channel();
-  // memcpy(rtcData.ap_mac, WiFi.BSSID(), 6);
+  // mqttClient.setServer(config.mqtt_server, config.mqtt_port);
+  // initEspNowGateway();
 }
-
-// void callback(const char *topic, const char *message, const size_t length)
-// {
-//   log("Message arrived on topic: %s. Message: %s\n", topic, message);
-// }
 
 void callback(const char *topic, uint8_t *message, unsigned int length)
 {
@@ -280,7 +414,7 @@ void callback(const char *topic, uint8_t *message, unsigned int length)
   //   Serial.print((char)message[i]);
   //   messageTemp += (char)message[i];
   // }
-  log("Message arrived on topic: %s. Message: %s\n", topic, message);
+  log_P("Message arrived on topic: %s. Message: %s\n", topic, message);
   // Serial.println();
 }
 
@@ -302,37 +436,38 @@ String getclientId()
 
 void reconnect()
 {
-  Serial.print("Mqtt clientId: ");
-  Serial.println(mqtt_clientId);
+  log_P("Mqtt clientId: %s\n", mqtt_clientId);
+  // log_P(mqtt_clientId);
 
   int Attempt = 0;
+  unsigned long start;
   while (!mqttClient.connected())
   {
     Attempt++;
-    Serial.print("Attempting MQTT connection...");
+    log_P("Attempting MQTT connection...");
 
-    if (mqttClient.connect(mqtt_clientId, mqtt_username, mqtt_password,
+    if (mqttClient.connect(mqtt_clientId, config.mqtt_user, config.mqtt_pass,
                            willTopic, willQoS, willRetain, willMessage))
     {
-      Serial.println("connected");
+      log_P("connected.\n");
       mqttClient.publish(willTopic, "Online");
-      // mqttClient.subscribe("room/lamp");
     }
     else
     {
-      if (Attempt == 10)
+      if (Attempt >= 10)
       {
-        Serial.println();
-        Serial.println("Could not connect to MQTT Broker...");
+        log_P("Could not connect to MQTT Broker...");
         ESP.restart();
         delay(100);
-        // sensorSleep();
       }
-      Serial.print("failed, rc=");
-      Serial.print(mqttClient.state());
-      Serial.println(" try again in 5 seconds");
-      // Wait 5 seconds before retrying
-      delay(5000);
+      log_P("failed, rc=%d, try again in 5 seconds\n", mqttClient.state());
+      // delay(5000);
+
+      start = millis();
+      while ((millis() - start < 5000))
+      {
+        yield();
+      }
     }
   }
 }
@@ -360,7 +495,7 @@ void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
   discoveryTopic += sid;
   discoveryTopic += "/dht_temperature/config";
 
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -383,7 +518,7 @@ void sendDhtTemperatureDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendDhtHumidityDiscoveryMsg(const char *sensorId)
@@ -395,7 +530,7 @@ void sendDhtHumidityDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/dht_humidity/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
   String uniqId = "dht_humidity_";
@@ -417,7 +552,7 @@ void sendDhtHumidityDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
@@ -429,7 +564,7 @@ void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/aht_temperature/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -451,7 +586,7 @@ void sendAhtTemperatureDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendAhtHumidityDiscoveryMsg(const char *sensorId)
@@ -463,7 +598,7 @@ void sendAhtHumidityDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/aht_humidity/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -485,7 +620,7 @@ void sendAhtHumidityDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
@@ -497,7 +632,7 @@ void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/bmp_temperature/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
   String uniqId = "bmp_temperature_";
@@ -519,7 +654,7 @@ void sendBmpTemperatureDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendBmpPressureDiscoveryMsg(const char *sensorId)
@@ -531,7 +666,7 @@ void sendBmpPressureDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/bmp_pressure/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -553,7 +688,7 @@ void sendBmpPressureDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendLastUpdateDiscoveryMsg(const char *sensorId)
@@ -565,7 +700,7 @@ void sendLastUpdateDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/lastupdate/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -586,7 +721,7 @@ void sendLastUpdateDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendVoltageDiscoveryMsg(const char *sensorId)
@@ -598,7 +733,7 @@ void sendVoltageDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/voltage/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -620,7 +755,7 @@ void sendVoltageDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendBatteryDiscoveryMsg(const char *sensorId)
@@ -632,7 +767,7 @@ void sendBatteryDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/battery/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -654,7 +789,7 @@ void sendBatteryDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendBootCountDiscoveryMsg(const char *sensorId)
@@ -666,7 +801,7 @@ void sendBootCountDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/bootcount/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -687,7 +822,7 @@ void sendBootCountDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendBootReasonDiscoveryMsg(const char *sensorId)
@@ -699,7 +834,7 @@ void sendBootReasonDiscoveryMsg(const char *sensorId)
   String discoveryTopic = "homeassistant/sensor/";
   discoveryTopic += sid;
   discoveryTopic += "/bootreason/config";
-  String stateTopic = mqtt_prefix;
+  String stateTopic = config.mqtt_prefix;
   stateTopic += sid;
   stateTopic += "/state";
 
@@ -720,99 +855,28 @@ void sendBootReasonDiscoveryMsg(const char *sensorId)
   size_t n = serializeJson(doc, buffer);
 
   mqttClient.publish(discoveryTopic.c_str(), buffer, n);
-  log("%s\n", discoveryTopic.c_str());
+  log_P("%s\n", discoveryTopic.c_str());
 }
 
 void sendDhtSensorConfig(const char *sensorId)
 {
-  log("Send Sensor Config...\n");
+  log_P("Send Sensor Config...\n");
 
   sendDhtTemperatureDiscoveryMsg(sensorId);
   sendDhtHumidityDiscoveryMsg(sensorId);
+
   sendAhtTemperatureDiscoveryMsg(sensorId);
   sendAhtHumidityDiscoveryMsg(sensorId);
+
   sendBmpPressureDiscoveryMsg(sensorId);
   sendBmpTemperatureDiscoveryMsg(sensorId);
+
   sendVoltageDiscoveryMsg(sensorId);
   sendBatteryDiscoveryMsg(sensorId);
   sendBootCountDiscoveryMsg(sensorId);
   sendBootReasonDiscoveryMsg(sensorId);
   sendLastUpdateDiscoveryMsg(sensorId);
 }
-
-/* void publishSensorData(const char *sensorId)
-{
-  String stateTopic = mqtt_prefix + String(sensorId) + "/state";
-  DynamicJsonDocument doc(2048);
-  char buffer[2048];
-
-  Serial.println("Publish Sensor Data...");
-
-  doc["lastupdate"] = getISODatetime();
-  doc["id"] = sensorData.id;
-  doc["dht_humidity"] = round2(sensorData.dht_humidity);
-  doc["dht_temperature"] = round2(sensorData.dht_temperature);
-  doc["aht_humidity"] = round2(sensorData.aht_humidity);
-  doc["aht_temperature"] = round2(sensorData.aht_temperature);
-  doc["bmp_humidity"] = round2(sensorData.bmp_temperature);
-  doc["bmp_pressure"] = round2(sensorData.bmp_pressure);
-  doc["bmp_altitude"] = round2(sensorData.bmp_altitude);
-  doc["battery"] = sensorData.battery;
-  doc["bootreason"] = sensorData.bootReason;
-  doc["bootcount"] = sensorData.bootCount;
-
-  size_t n = serializeJson(doc, buffer);
-
-  mqttClient.publish(stateTopic.c_str(), buffer, n);
-  Serial.println(buffer);
-  Serial.println();
-} */
-
-/* void getBatteryInfo()
-{
-  pinMode(A0, INPUT);
-  Serial.println("Read Battery...");
-
-  int batterySensorValue = analogRead(A0);
-  float voltage = ((batterySensorValue / 1023.0) * 7.5);
-  // voltage = ESP.getVcc() / 1000.0;
-  // voltage = round2(voltage);
-  battery = map(voltage * 100, 280, 420, 0, 100);
-  // battery = ((voltage - 2.8) / (4.2 - 2.8)) * 100;
-  battery = constrain(battery, 0, 100);
-
-  log("Voltage: ");
-  log(voltage);
-  log(" V, Battery: ");
-  log(battery);
-  Serial.println(" %");
-} */
-
-/* void getSensorData()
-{
-  dht.begin();
-  delay(2000);
-
-  Serial.println("Read Sensor data...");
-  humidity = dht.readHumidity() - 20;
-  temperatureC = dht.readTemperature();
-  // float temperatureF = dht.readTemperature(true);
-
-  if (isnan(humidity) || isnan(temperatureC))
-  {
-    Serial.println("Failed to read from DHT sensor!");
-    // return;
-    humidity = 0.0;
-    temperatureC = 0.0;
-  }
-
-  log("Humidity: ");
-  log(humidity);
-  Serial.println(" %");
-  log("Temperature: ");
-  log(temperatureC);
-  Serial.println(" ºC");
-} */
 
 void updateTime()
 {
@@ -825,9 +889,9 @@ void connectMQTT()
   if (!mqttClient.connected())
   {
     wifiClient.setInsecure();
-    mqttClient.setServer(mqtt_server, mqtt_port);
-    mqttClient.setBufferSize(2048);
-    mqttClient.setKeepAlive(60);
+    mqttClient.setServer(config.mqtt_server, config.mqtt_port);
+    mqttClient.setBufferSize(MQTT_BUFFER_SIZE);
+    mqttClient.setKeepAlive(MQTT_KEEP_ALIVE);
     // mqttClient.setSocketTimeout(15);
     mqttClient.setCallback(callback);
     reconnect();
@@ -840,7 +904,7 @@ void connectMQTT()
 
 void disconnectMQTT()
 {
-  log("mqttClient disconnect...\n");
+  log_P("mqttClient disconnect...\n");
   mqttClient.disconnect();
 }
 
@@ -850,11 +914,11 @@ void porocessReceiveMsg(espNow_message_t &msg)
   sid.toLowerCase();
   sid.replace('-', '_');
 
-  String stateTopic = mqtt_prefix + sid + "/state";
+  String stateTopic = config.mqtt_prefix + sid + "/state";
   DynamicJsonDocument doc(2048);
   char buffer[2048];
 
-  log("Publish Sensor Data...\n");
+  log_P("Publish Sensor Data...\n");
 
   doc["lastupdate"] = getDateTimeString();
   doc["id"] = sid;
@@ -874,89 +938,93 @@ void porocessReceiveMsg(espNow_message_t &msg)
 
   mqttClient.publish(stateTopic.c_str(), buffer, n);
 
-  log("%s\n", buffer);
-}
-
-// callback function that will be executed when data is received
-void OnDataRecv(uint8_t *mac_addr, uint8_t *incomingData, uint8_t len)
-{
-  if (len == 1)
-    return;
-  char macStr[18];
-  snprintf(macStr, sizeof(macStr), "%02x:%02x:%02x:%02x:%02x:%02x",
-           mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
-  log("Packet received from: %s\n", macStr);
-  memcpy(&sensorData, incomingData, sizeof(sensorData));
-  msgQueue.enqueue(sensorData);
-
-  log("Board ID %s: %u bytes\n", sensorData.id, len);
-  log("battery: %d\n", sensorData.battery);
-  log("bootCount: %d\n", sensorData.bootCount);
+  log_P("%s\n", buffer);
 }
 
 void setup()
 {
-  log_BEGIN(74880);
-  log("Starting...\n");
+  log_BEGIN(115200);
+  log_P("Starting...\n");
 
-  sprintf(mqtt_clientId, "Sensor-Gateway-%06X", ESP.getChipId());
+  EEPROM.begin(CF_EEPROM_SIZE);
+  readEepromConf();
+
+  snprintf(mqtt_clientId, sizeof(mqtt_clientId), "Sensor-Gateway-%06X", ESP.getChipId());
 
   // strcpy(mqtt_prefix,"iot_smarthome/sensor/");
 
-  strcpy(mqtt_topic, mqtt_prefix);
+  strcpy(mqtt_topic, config.mqtt_prefix);
   strcat(mqtt_topic, mqtt_clientId);
 
   strcpy(say_topic, mqtt_topic);
-  strcat(say_topic, "/say");
+  strcat(say_topic, "/tele/state");
 
   strcpy(willTopic, mqtt_topic);
-  strcat(willTopic, "/status/LWT");
+  strcat(willTopic, "/tele/LWT");
 
-  WiFiConnect();
+  // WiFiConnect();
+  setTime(convertCompileTime(__DATE__, __TIME__));
 
-  // timeClient.setUpdateInterval(ntpInterval * 1000L);
+  openConfigPortal(false);
+
   timeClient.begin();
-  // mqttClient.begin();
 
   // Init ESP-NOW
-  if (esp_now_init() != 0)
-  {
-    log("Error initializing ESP-NOW\n");
-    ESP.restart();
-    delay(200);
-  }
-
-  esp_now_set_self_role(ESP_NOW_ROLE_SLAVE);
-  esp_now_register_recv_cb(OnDataRecv);
-
-  // connectMQTT();
+  initEspNowGateway();
 }
 
 void loop()
 {
-  if (WiFi.isConnected() == false)
-  {
-    WiFiConnect();
-  }
+  // if (WiFi.isConnected() == false)
+  // {
+  //   WiFiConnect();
+  // }
 
-  updateTime();
-  connectMQTT();
+  if (WiFi.isConnected())
+  {
+    updateTime();
+    connectMQTT();
+  }
 
   if (!msgQueue.isEmpty())
   {
-    espNow_message_t msg = msgQueue.dequeue();
-    if (msg.id)
+    sensorData = msgQueue.dequeue();
+    if (sensorData.id)
     {
-      sendDhtSensorConfig(msg.id);
-      porocessReceiveMsg(msg);
+      sendDhtSensorConfig(sensorData.id);
+      porocessReceiveMsg(sensorData);
     }
   }
 
   static unsigned long prev_ms = millis();
   if (millis() > prev_ms + 30000ul)
   {
+
     mqttClient.publish(willTopic, "Online");
-    mqttClient.publish(say_topic, "I'm here!");
+    // mqttClient.publish(say_topic, freeHeapStr);
+    // char freeHeapStr[32];
+    // snprintf(freeHeapStr, sizeof(freeHeapStr), "freeHeap: %u", ESP.getFreeHeap());
+
+    snprintf(jsonState, sizeof(jsonState),
+             "{\"id\":\"%s\",\"time\":\"%s\",\"freeHeap\":%u,\"HeapFrag\":%u}", mqtt_clientId,
+             getDateTimeString().c_str(), ESP.getFreeHeap(), ESP.getHeapFragmentation());
+    mqttClient.publish(say_topic, jsonState);
     prev_ms = millis();
+  }
+
+  if (digitalRead(TRIGGER_PIN) == LOW)
+  {
+    unsigned long pressTime = millis();
+    while (digitalRead(TRIGGER_PIN) == LOW)
+    {
+      if (millis() - pressTime > 3000)
+      {
+        log_P("runWiFiConfigPortal:...\n");
+        mqttClient.disconnect();
+        openConfigPortal(true);
+        break;
+      }
+      yield();
+    }
   }
 }
