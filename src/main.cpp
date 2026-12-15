@@ -47,6 +47,8 @@
 #define CF_EEPROM_ADDR 0
 #define CF_EEPROM_SIZE 2048
 #define TRIGGER_PIN 0
+#define PRESS_TIME_WIFI 3000
+#define PRESS_TIME_OTA 5000
 
 #define AP_NAME "Gateway-Sensor-AP"
 #define AP_PASS "12121234"
@@ -148,8 +150,8 @@ constexpr unsigned long ntpInterval = 1800 * 1000UL; // seconds
 WiFiUDP ntpUDP;
 NTPClient timeClient(ntpUDP, ntpServer, ntpTimeZone, ntpInterval);
 
-WiFiClientSecure wifiClient;
-PubSubClient mqttClient(wifiClient);
+Client *wifiClient = nullptr;
+PubSubClient mqttClient;
 
 ArduinoQueue<espNow_message_t> msgQueue(QUEUE_SIZE_ITEMS);
 
@@ -432,44 +434,6 @@ String getclientId()
   char clientid[30];
   sprintf(mqtt_clientId, "Sensor-Gateway-%06X", ESP.getChipId());
   return String(clientid);
-}
-
-void reconnect()
-{
-  log_P("Mqtt clientId: %s\n", mqtt_clientId);
-  // log_P(mqtt_clientId);
-
-  int Attempt = 0;
-  unsigned long start;
-  while (!mqttClient.connected())
-  {
-    Attempt++;
-    log_P("Attempting MQTT connection...");
-
-    if (mqttClient.connect(mqtt_clientId, config.mqtt_user, config.mqtt_pass,
-                           willTopic, willQoS, willRetain, willMessage))
-    {
-      log_P("connected.\n");
-      mqttClient.publish(willTopic, "Online");
-    }
-    else
-    {
-      if (Attempt >= 10)
-      {
-        log_P("Could not connect to MQTT Broker...");
-        ESP.restart();
-        delay(100);
-      }
-      log_P("failed, rc=%d, try again in 5 seconds\n", mqttClient.state());
-      // delay(5000);
-
-      start = millis();
-      while ((millis() - start < 5000))
-      {
-        yield();
-      }
-    }
-  }
 }
 
 void attachDev(DynamicJsonDocument &doc, const char *sensorId)
@@ -884,16 +848,94 @@ void updateTime()
     setTime(timeClient.getEpochTime());
 }
 
+void initMqttClient()
+{
+  // 1. Destroy previous client if one exists (frees RAM/TLS buffers)
+  if (wifiClient != nullptr)
+  {
+    mqttClient.disconnect();
+    delete wifiClient;
+    wifiClient = nullptr;
+  }
+
+  // 2. Allocate ONLY the required client
+  if (config.mqtt_port == 8883)
+  {
+    log_P("Allocating WiFiClientSecure (Port 8883)\n");
+    WiFiClientSecure *secure = new WiFiClientSecure();
+    secure->setInsecure();
+    // secure->setBufferSizes(2048, 2048);
+    bool mfln = secure->probeMaxFragmentLength(config.mqtt_server, config.mqtt_port, 2048);
+    if (mfln)
+    {
+      secure->setBufferSizes(2048, 512);
+      log_P("Using MaxFragmentLength of 2048\n");
+    }
+    wifiClient = secure;
+  }
+  else
+  {
+    log_P("Allocating standard WiFiClient (Port 1883)\n");
+    WiFiClient *standard = new WiFiClient();
+    wifiClient = standard;
+  }
+
+  mqttClient.setClient(*wifiClient);
+  mqttClient.setServer(config.mqtt_server, config.mqtt_port);
+  mqttClient.setBufferSize(MQTT_BUFFER_SIZE);
+  mqttClient.setKeepAlive(MQTT_KEEP_ALIVE);
+  mqttClient.setCallback(callback);
+  // mqttClient.setSocketTimeout(15);
+}
+
+void reconnect()
+{
+  log_P("Mqtt clientId: %s\n", mqtt_clientId);
+  // log_P(mqtt_clientId);
+
+  int Attempt = 0;
+  // unsigned long start;
+  while (!mqttClient.connected())
+  {
+    Attempt++;
+    log_P("Attempting MQTT connection...");
+
+    if (mqttClient.connect(mqtt_clientId, config.mqtt_user, config.mqtt_pass,
+                           willTopic, willQoS, willRetain, willMessage))
+    {
+      log_P("connected.\n");
+      mqttClient.publish(willTopic, "Online");
+    }
+    else
+    {
+      if (Attempt >= 10)
+      {
+        log_P("Could not connect to MQTT Broker...");
+        ESP.restart();
+        delay(100);
+      }
+      log_P("failed, rc=%d, try again in 5 seconds\n", mqttClient.state());
+      delay(5000);
+
+      // start = millis();
+      // while ((millis() - start < 5000))
+      // {
+      //   yield();
+      // }
+    }
+  }
+}
+
 void connectMQTT()
 {
   if (!mqttClient.connected())
   {
-    wifiClient.setInsecure();
-    mqttClient.setServer(config.mqtt_server, config.mqtt_port);
-    mqttClient.setBufferSize(MQTT_BUFFER_SIZE);
-    mqttClient.setKeepAlive(MQTT_KEEP_ALIVE);
+    // wifiClient.setInsecure();
+    // mqttClient.setServer(config.mqtt_server, config.mqtt_port);
+    // mqttClient.setBufferSize(MQTT_BUFFER_SIZE);
+    // mqttClient.setKeepAlive(MQTT_KEEP_ALIVE);
     // mqttClient.setSocketTimeout(15);
-    mqttClient.setCallback(callback);
+    // mqttClient.setCallback(callback);
     reconnect();
   }
   else
@@ -969,6 +1011,7 @@ void setup()
 
   timeClient.begin();
 
+  initMqttClient();
   // Init ESP-NOW
   initEspNowGateway();
 }
